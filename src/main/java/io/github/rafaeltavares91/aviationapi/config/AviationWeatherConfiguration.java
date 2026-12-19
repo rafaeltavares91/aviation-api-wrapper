@@ -1,9 +1,9 @@
 package io.github.rafaeltavares91.aviationapi.config;
 
-import io.github.rafaeltavares91.aviationapi.adapter.out.aviationweather.AviationApiProperties;
-import io.github.rafaeltavares91.aviationapi.adapter.out.aviationweather.AviationWeatherClient;
-import io.github.rafaeltavares91.aviationapi.adapter.out.aviationweather.ResilientAirportProvider;
-import io.github.rafaeltavares91.aviationapi.application.port.out.AirportProvider;
+import io.github.rafaeltavares91.aviationapi.client.AviationApiProperties;
+import io.github.rafaeltavares91.aviationapi.client.AviationWeatherClient;
+import io.github.rafaeltavares91.aviationapi.client.ResilientAirportProvider;
+import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.retry.Retry;
 import java.time.Duration;

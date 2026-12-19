@@ -1,6 +1,6 @@
 package io.github.rafaeltavares91.aviationapi.config;
 
-import io.github.rafaeltavares91.aviationapi.application.port.out.AirportProviderException;
+import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
