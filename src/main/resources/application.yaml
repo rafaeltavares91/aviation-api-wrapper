@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: aviation-api
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+server:
+  port: ${SERVER_PORT:8080}
+
+aviation:
+  api:
+    base-url: ${AVIATION_API_BASE_URL:https://aviationweather.gov/api/data}
+    user-agent: ${AVIATION_API_USER_AGENT:aviation-api-wrapper/1.0}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
