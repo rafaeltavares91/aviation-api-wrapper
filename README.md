@@ -46,7 +46,7 @@ ICAO values are four letters and are normalized to uppercase. Invalid codes retu
 
 ## Architecture and resilience
 
-The domain and application service use plain Java and have no Spring, Redis, HTTP client, or Resilience4j dependencies. The application service depends on `AirportProvider` and `AirportCache` ports. HTTP, Aviation Weather, Redis, and Resilience4j live in replaceable adapters wired by Spring configuration.
+The feature is grouped under `airport`: `domain` contains airport concepts, `application` contains the use case and its ports, and `adapter/in/web` plus `adapter/out` contain the replaceable HTTP, Aviation Weather, and Redis integrations. The domain and application service use plain Java and have no Spring, Redis, HTTP client, or Resilience4j dependencies. The web adapter depends on the `AirportLookup` input port; the service depends on `AirportProvider` and `AirportCache` output ports. `config` wires the implementations with Spring.
 
 The service caches airport responses for 24 hours as fresh data and retains them for up to 7 days for fallback. When provider calls fail or the circuit is open, a retained entry is returned; without one, the API returns `503`. The upstream adapter uses a 2-second connection timeout, 3-second read timeout, and a custom User-Agent. Resilience4j retries a transient timeout, connection, or 5xx failure once; it does not retry a 429. The circuit opens after at least 5 calls in a 10-call window with a 50% failure rate, waits 30 seconds, then allows 3 half-open probes.
 
