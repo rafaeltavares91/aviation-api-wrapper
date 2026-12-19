@@ -11,8 +11,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
+import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
+import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirport;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.AfterAll;
@@ -27,6 +29,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -45,6 +48,9 @@ class AirportApiIntegrationTest {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("aviation.api.base-url", () -> upstream.url("/").toString());
@@ -54,7 +60,7 @@ class AirportApiIntegrationTest {
 
     @BeforeEach
     void clearRedisKey() {
-        redisTemplate.delete("aviation:airports:KMCI");
+        redisTemplate.delete("aviation:airports:v2:KMCI");
     }
 
     @AfterAll
@@ -93,17 +99,19 @@ class AirportApiIntegrationTest {
 
     @Test
     void servesRetainedRedisEntryWhenProviderFails() throws Exception {
-        redisTemplate.opsForHash().putAll("aviation:airports:KMCI", Map.of(
-                "icao", "KMCI",
-                "iata", "MCI",
-                "name", "Cached Kansas City Intl",
-                "state", "MO",
-                "country", "US",
-                "latitude", "39.2976",
-                "longitude", "-94.7139",
-                "elevationMeters", "312",
-                "fetchedAt", Instant.now().minus(Duration.ofDays(2)).toString()));
-        redisTemplate.expire("aviation:airports:KMCI", Duration.ofDays(7));
+        CachedAirport cachedAirport = new CachedAirport(
+                new Airport(
+                        IcaoCode.of("KMCI"),
+                        "MCI",
+                        "Cached Kansas City Intl",
+                        "MO",
+                        "US",
+                        39.2976,
+                        -94.7139,
+                        312),
+                Instant.now().minus(Duration.ofDays(2)));
+        redisTemplate.opsForValue().set(
+                "aviation:airports:v2:KMCI", objectMapper.writeValueAsString(cachedAirport), Duration.ofDays(7));
         upstream.enqueue(new MockResponse().setResponseCode(503));
         upstream.enqueue(new MockResponse().setResponseCode(503));
 
