@@ -1,7 +1,6 @@
 package io.github.rafaeltavares91.aviationapi.client;
 
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
-import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import java.util.List;
@@ -14,7 +13,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
-public final class AviationWeatherClient implements AirportProvider {
+public final class AviationWeatherClient {
     private static final ParameterizedTypeReference<List<Map<String, Object>>> RESPONSE_TYPE =
             new ParameterizedTypeReference<>() {};
 
@@ -24,8 +23,7 @@ public final class AviationWeatherClient implements AirportProvider {
         this.restClient = restClient;
     }
 
-    @Override
-    public Optional<Airport> findByIcao(IcaoCode icao) {
+    public Optional<Airport> fetchByIcao(IcaoCode icao) {
         try {
             ResponseEntity<List<Map<String, Object>>> response = restClient.get()
                     .uri("/airport?ids={icao}&format=json", icao.value())

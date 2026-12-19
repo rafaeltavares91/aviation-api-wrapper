@@ -11,19 +11,19 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 public final class ResilientAirportProvider implements AirportProvider {
-    private final AirportProvider delegate;
+    private final AviationWeatherClient client;
     private final CircuitBreaker circuitBreaker;
     private final Retry retry;
 
-    public ResilientAirportProvider(AirportProvider delegate, CircuitBreaker circuitBreaker, Retry retry) {
-        this.delegate = delegate;
+    public ResilientAirportProvider(AviationWeatherClient client, CircuitBreaker circuitBreaker, Retry retry) {
+        this.client = client;
         this.circuitBreaker = circuitBreaker;
         this.retry = retry;
     }
 
     @Override
     public Optional<Airport> findByIcao(IcaoCode icao) {
-        Supplier<Optional<Airport>> call = () -> delegate.findByIcao(icao);
+        Supplier<Optional<Airport>> call = () -> client.fetchByIcao(icao);
         try {
             return Retry.decorateSupplier(retry, CircuitBreaker.decorateSupplier(circuitBreaker, call)).get();
         } catch (CallNotPermittedException exception) {
