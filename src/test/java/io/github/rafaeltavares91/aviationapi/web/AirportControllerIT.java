@@ -31,7 +31,7 @@ import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-class AirportApiIntegrationTest {
+class AirportControllerIT {
     private static final String ENDPOINT = "/api/v1/airports/KMCI";
     private static final String CACHE_KEY = "aviation:airports:v2:KMCI";
     private static final MockWebServer upstream = new MockWebServer();
