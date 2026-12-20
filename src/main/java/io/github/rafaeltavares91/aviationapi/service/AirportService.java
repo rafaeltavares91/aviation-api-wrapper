@@ -8,7 +8,7 @@ import io.github.rafaeltavares91.aviationapi.exception.AirportUnavailableExcepti
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
-import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirport;
+import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedLookup;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -27,6 +27,8 @@ public final class AirportService {
     private final Counter hits;
     private final Counter misses;
     private final Counter fallbacks;
+    private final Counter negativeHits;
+    private final Counter negativeWrites;
 
     public AirportService(
             AirportProvider provider, AirportCache cache, Clock clock,
@@ -39,6 +41,8 @@ public final class AirportService {
         this.hits = registry.counter("airport.cache.lookups", "result", "hit");
         this.misses = registry.counter("airport.cache.lookups", "result", "miss");
         this.fallbacks = registry.counter("airport.cache.fallbacks");
+        this.negativeHits = registry.counter("airport.cache.lookups", "result", "negative");
+        this.negativeWrites = registry.counter("airport.cache.negative.writes");
     }
 
     public Airport findByIcao(String rawIcao) {
@@ -48,31 +52,38 @@ public final class AirportService {
 
     private Airport lookup(IcaoCode icao) {
         Instant now = clock.instant();
-        Optional<CachedAirport> cached = findCached(icao);
+        Optional<CachedLookup> cached = findCached(icao);
 
-        if (cached.isPresent() && cached.get().isWithin(now, cacheProperties.freshFor())) {
+        if (cached.isPresent() && cached.get().isNegative()) {
+            negativeHits.increment();
+            throw new AirportNotFoundException(icao);
+        }
+
+        var fresh = cached.filter(entry -> entry.isWithin(now, cacheProperties.freshFor()))
+                .flatMap(CachedLookup::airport);
+        if (fresh.isPresent()) {
             hits.increment();
-            return cached.get().airport();
+            return fresh.get();
         }
         misses.increment();
         return refresh(icao, cached, now);
     }
 
-    private Airport refresh(IcaoCode icao, Optional<CachedAirport> cached, Instant now) {
+    private Airport refresh(IcaoCode icao, Optional<CachedLookup> cached, Instant now) {
         try {
-            Airport airport = provider.findByIcao(icao).orElseThrow(() -> new AirportNotFoundException(icao));
-            saveCached(icao, airport);
-            return airport;
+            Optional<Airport> result = provider.findByIcao(icao);
+            saveCached(icao, result);
+            return result.orElseThrow(() -> new AirportNotFoundException(icao));
         } catch (AirportProviderException exception) {
             Airport fallback = cached.filter(entry -> entry.isWithin(now, cacheProperties.retainFor()))
-                    .map(CachedAirport::airport)
+                    .flatMap(CachedLookup::airport)
                     .orElseThrow(() -> new AirportUnavailableException(icao, exception));
             fallbacks.increment();
             return fallback;
         }
     }
 
-    private Optional<CachedAirport> findCached(IcaoCode icao) {
+    private Optional<CachedLookup> findCached(IcaoCode icao) {
         try {
             return cache.findByIcao(icao);
         } catch (AirportCacheException exception) {
@@ -80,11 +91,15 @@ public final class AirportService {
         }
     }
 
-    private void saveCached(IcaoCode icao, Airport airport) {
+    private void saveCached(IcaoCode icao, Optional<Airport> result) {
         try {
-            cache.save(icao, airport, clock.instant(), cacheProperties.retainFor());
+            var ttl = result.isPresent() ? cacheProperties.retainFor() : cacheProperties.negativeTtl();
+            cache.save(icao, new CachedLookup(result, clock.instant()), ttl);
+            if (result.isEmpty()) {
+                negativeWrites.increment();
+            }
         } catch (AirportCacheException ignored) {
-            // Cache is an optimization; a successful provider response remains usable.
+            // Preserve the provider's result even when Redis cannot store it.
         }
     }
 }

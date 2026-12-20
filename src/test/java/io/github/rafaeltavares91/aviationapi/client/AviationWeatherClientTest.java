@@ -53,16 +53,15 @@ class AviationWeatherClientTest {
                 .contains(new Airport(ICAO, null, "Kansas City", null, null, 39.0, -94.7, null));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"", "[]"})
-    void returnsEmptyForMissingBodyOrEmptyList(String body) {
-        respondWith(withSuccess(body, MediaType.APPLICATION_JSON));
+    @Test
+    void returnsEmptyForNoContent() {
+        respondWith(withStatus(HttpStatus.NO_CONTENT));
 
         assertThat(client.fetchByIcao(ICAO)).isEmpty();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{", "[{\"icaoId\":\"BAD\"}]"})
+    @ValueSource(strings = {"", "null", "{", "[{\"icaoId\":\"BAD\"}]"})
     void invalidResponsesAreNotRetryable(String body) {
         respondWith(withSuccess(body, MediaType.APPLICATION_JSON));
 

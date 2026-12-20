@@ -1,14 +1,16 @@
 # Aviation API Wrapper
 
-A Spring Boot service that looks up airports by ICAO code using [Aviation Weather](https://aviationweather.gov/data/api/). **One successful lookup can serve all replicas for 24 hours.** During an outage, the service can still return airport data up to 7 days old.
+A Spring Boot service that looks up airports by ICAO code using [Aviation Weather](https://aviationweather.gov/data/api/). During an outage, the service can still return cached airport data up to **7 days** old.
 
 ## Highlights
 
 | Feature | Benefit |
 | --- | --- |
+| Shared Redis cache | For 24 hours after a successful lookup, every replica can serve repeat requests without calling Aviation Weather again. |
 | [Cache stampede protection](#concurrent-lookups) | Overlapping requests for the same ICAO share one lookup per instance, including retries. |
 | [Circuit breaker](#resilience) | Slow responses can open the circuit even when they succeed, so later requests can use cached data immediately. |
-| Distributed rate limiting | Redis enforces a shared quota of 60 requests per minute per IP across replicas. |
+| Negative caching | A confirmed missing airport returns `404` for one hour without further provider calls. |
+| Distributed rate limiting | Replicas share two budgets in Redis — 60 requests per minute per client IP and 90 outbound attempts per rolling minute across all clients. |
 | [Micrometer metrics](#observability) | Track cache hits, misses, fallbacks and shared lookups. |
 | [GitHub Actions](.github/workflows/ci.yml) | Every push and pull request runs the Java 25 build and tests, including integration tests with Redis. |
 
@@ -57,7 +59,7 @@ Each error includes a `code` and a human-readable `message`.
 | 400 | `INVALID_ICAO` | Invalid ICAO format. |
 | 404 | `AIRPORT_NOT_FOUND` | Aviation Weather returned no match, even if an older entry exists. |
 | 429 | `RATE_LIMIT_EXCEEDED` | IP quota exceeded. `Retry-After` indicates seconds to wait. |
-| 503 | `AIRPORT_DATA_UNAVAILABLE` | Provider unavailable and no usable cached entry. |
+| 503 | `AIRPORT_DATA_UNAVAILABLE` | Provider unavailable or outbound permit denied, with no usable cached entry. |
 
 ## Tests
 
@@ -79,20 +81,36 @@ The assignment has one use case, so the package structure is deliberately simple
 
 [AirportLookups](src/main/java/io/github/rafaeltavares91/aviationapi/service/AirportLookups.java) uses `ConcurrentHashMap.putIfAbsent` to register a `CompletableFuture` per ICAO. The first caller for `KMCI` checks Redis and fetches fresh data if needed. Other `KMCI` requests await the same result or failure while `KJFK` proceeds independently. Completion removes the entry.
 
-This singleflight approach avoids distributed locks and works during Redis outages. On a cold cache, three replicas can still start three independent lookups for the same airport.
+This singleflight approach avoids distributed locks. On a cold cache, three replicas can still start three independent lookups for the same airport. All three draw from the same outbound budget.
 
 ### Resilience
 
 - **Cache.** Airport metadata changes infrequently. After 24 hours, the next request triggers a refresh. The 7-day fallback window includes those first 24 hours.
 - **Timeouts and retries.** Each attempt has a 2s connect timeout and a 3s read timeout. Connection failures, timeouts and HTTP 5xx get one retry after 200ms. Upstream 429 responses are never retried.
 - **Circuit breaker.** Resilience4j evaluates the last 10 attempts once it has at least 5. The circuit opens if at least half fail or at least half exceed 2s. After 30s, up to 3 probes check for recovery.
-- **Rate limiting.** If Redis fails, live lookups continue without enforcement. Behind a proxy, configure trusted forwarding so clients do not share one IP quota.
+- **Missing airports.** Only HTTP 204 or HTTP 200 with an empty list replaces an older entry with a one-hour negative result. After expiry, the next request checks again. Timeouts, malformed responses and HTTP errors never populate the negative cache.
 
-See [application.yaml](src/main/resources/application.yaml) for configurable defaults.
+### Rate limits
+
+The inbound quota uses a fixed window per IP. Behind a proxy, configure trusted forwarding to avoid sharing one quota.
+
+[Aviation Weather limits requests to 100 per minute](https://aviationweather.gov/data/api/). We reserve headroom by allowing 90 attempts per rolling 60 seconds. An atomic Redis script uses server time to reserve a permit before each HTTP attempt, including retries. Cache hits and open circuits consume no permits.
+
+If the inbound check fails, processing continues. If Redis cannot confirm an outbound permit or the budget is exhausted, the service skips the call and uses retained data or returns `503`. A full Redis outage therefore prevents live lookups. Local denials do not count as provider failures.
+
+Set `AVIATION_API_REQUESTS_PER_MINUTE` (1–100) and `AVIATION_CACHE_NEGATIVE_TTL` (default `1h`) in the environment. See [application.yaml](src/main/resources/application.yaml) for all defaults.
 
 ## Observability
 
-Actuator exposes `/actuator/health` and `/actuator/metrics`. A stale entry counts as a miss in `airport.cache.lookups`. Serving it after a failed refresh also increments `airport.cache.fallbacks`. Requests joining an existing lookup increment `airport.lookups.shared`.
+Actuator exposes `/actuator/health` and per-instance counters under `/actuator/metrics`.
+
+| Metric | What it counts |
+| --- | --- |
+| `airport.cache.lookups` | `result=hit`, `negative` or `miss`. Stale entries count as misses. |
+| `airport.cache.negative.writes` | Confirmed absences successfully cached. |
+| `airport.cache.fallbacks` | Stale results served after a failed or blocked refresh. |
+| `airport.lookups.shared` | Requests joining an existing lookup. |
+| `airport.outbound.permits` | `result=allowed`, `rejected` (quota exhausted) or `unavailable` (Redis check failed). |
 
 ## AI assistance
 

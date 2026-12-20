@@ -4,8 +4,11 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "aviation.cache")
-public record AirportCacheProperties(Duration freshFor, Duration retainFor) {
+public record AirportCacheProperties(Duration freshFor, Duration retainFor, Duration negativeTtl) {
     public AirportCacheProperties {
+        if (negativeTtl.toMillis() < 1) {
+            throw new IllegalArgumentException("negative-ttl must be at least 1ms");
+        }
         if (freshFor.isNegative()) {
             throw new IllegalArgumentException("fresh-for must not be negative");
         }

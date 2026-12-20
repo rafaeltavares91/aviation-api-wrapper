@@ -1,13 +1,11 @@
 package io.github.rafaeltavares91.aviationapi.cache;
 
 import io.github.rafaeltavares91.aviationapi.exception.AirportCacheException;
-import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,14 +24,14 @@ public class RedisAirportCache implements AirportCache {
     }
 
     @Override
-    public Optional<CachedAirport> findByIcao(IcaoCode icao) {
+    public Optional<CachedLookup> findByIcao(IcaoCode icao) {
         String key = key(icao);
         try {
             String value = redis.opsForValue().get(key);
             if (value == null) {
                 return Optional.empty();
             }
-            return Optional.of(objectMapper.readValue(value, CachedAirport.class));
+            return Optional.of(objectMapper.readValue(value, CachedLookup.class));
         } catch (JacksonException exception) {
             log.warn("Could not deserialize cached airport {}", icao.value(), exception);
             throw new AirportCacheException("Could not read airport cache", exception);
@@ -44,11 +42,9 @@ public class RedisAirportCache implements AirportCache {
     }
 
     @Override
-    public void save(IcaoCode icao, Airport airport, Instant fetchedAt, Duration retention) {
-        String key = key(icao);
+    public void save(IcaoCode icao, CachedLookup lookup, Duration ttl) {
         try {
-            String value = objectMapper.writeValueAsString(new CachedAirport(airport, fetchedAt));
-            redis.opsForValue().set(key, value, retention);
+            redis.opsForValue().set(key(icao), objectMapper.writeValueAsString(lookup), ttl);
         } catch (JacksonException exception) {
             log.warn("Could not serialize cached airport {}", icao.value(), exception);
             throw new AirportCacheException("Could not save airport cache", exception);

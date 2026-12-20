@@ -20,12 +20,19 @@ public final class AviationWeatherClient {
 
     public Optional<Airport> fetchByIcao(IcaoCode icao) {
         try {
-            var airports = restClient.get()
+            var response = restClient.get()
                     .uri("/airport?ids={icao}&format=json", icao.value())
                     .retrieve()
-                    .body(AviationWeatherAirportResponse[].class);
+                    .toEntity(AviationWeatherAirportResponse[].class);
 
-            if (airports == null || airports.length == 0) {
+            if (response.getStatusCode().value() == 204) {
+                return Optional.empty();
+            }
+            var airports = response.getBody();
+            if (response.getStatusCode().value() != 200 || airports == null) {
+                throw new AirportProviderException("Unexpected Aviation Weather response", false);
+            }
+            if (airports.length == 0) {
                 return Optional.empty();
             }
             if (airports[0] == null) {

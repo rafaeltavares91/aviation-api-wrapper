@@ -28,7 +28,8 @@ class ResilientAirportProviderTest {
                 .failureRateThreshold(50)
                 .build());
         var retry = Retry.of("test", RetryConfig.custom().maxAttempts(1).build());
-        var provider = new ResilientAirportProvider(client, breaker, retry);
+        var limiter = mock(OutboundRateLimiter.class);
+        var provider = new ResilientAirportProvider(client, breaker, retry, limiter);
 
         assertThatThrownBy(() -> provider.findByIcao(icao)).isInstanceOf(AirportProviderException.class);
         assertThatThrownBy(() -> provider.findByIcao(icao)).isInstanceOf(AirportProviderException.class);
@@ -38,5 +39,6 @@ class ResilientAirportProviderTest {
                 .isInstanceOf(AirportProviderException.class)
                 .hasCauseInstanceOf(CallNotPermittedException.class);
         verify(client, times(2)).fetchByIcao(icao);
+        verify(limiter, times(2)).acquire();
     }
 }

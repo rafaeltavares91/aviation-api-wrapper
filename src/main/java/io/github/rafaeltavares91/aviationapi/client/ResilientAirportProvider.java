@@ -14,8 +14,11 @@ public final class ResilientAirportProvider implements AirportProvider {
     private final AviationWeatherClient client;
     private final CircuitBreaker circuitBreaker;
     private final Retry retry;
+    private final OutboundRateLimiter limiter;
 
-    public ResilientAirportProvider(AviationWeatherClient client, CircuitBreaker circuitBreaker, Retry retry) {
+    public ResilientAirportProvider(
+            AviationWeatherClient client, CircuitBreaker circuitBreaker, Retry retry, OutboundRateLimiter limiter) {
+        this.limiter = limiter;
         this.client = client;
         this.circuitBreaker = circuitBreaker;
         this.retry = retry;
@@ -23,7 +26,10 @@ public final class ResilientAirportProvider implements AirportProvider {
 
     @Override
     public Optional<Airport> findByIcao(IcaoCode icao) {
-        Supplier<Optional<Airport>> call = () -> client.fetchByIcao(icao);
+        Supplier<Optional<Airport>> call = () -> {
+            limiter.acquire();
+            return client.fetchByIcao(icao);
+        };
         try {
             return Retry.decorateSupplier(retry, CircuitBreaker.decorateSupplier(circuitBreaker, call)).get();
         } catch (CallNotPermittedException exception) {

@@ -4,14 +4,24 @@ import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 
 public interface AirportCache {
-    Optional<CachedAirport> findByIcao(IcaoCode icao);
+    Optional<CachedLookup> findByIcao(IcaoCode icao);
 
-    void save(IcaoCode icao, Airport airport, Instant fetchedAt, Duration retention);
+    void save(IcaoCode icao, CachedLookup lookup, Duration ttl);
 
-    record CachedAirport(Airport airport, Instant fetchedAt) {
+    record CachedLookup(Optional<Airport> airport, Instant fetchedAt) {
+        public CachedLookup {
+            Objects.requireNonNull(airport);
+            Objects.requireNonNull(fetchedAt);
+        }
+
+        public boolean isNegative() {
+            return airport.isEmpty();
+        }
+
         public boolean isWithin(Instant now, Duration maxAge) {
             return !fetchedAt.isBefore(now.minus(maxAge));
         }

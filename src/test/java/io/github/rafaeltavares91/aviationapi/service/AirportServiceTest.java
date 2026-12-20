@@ -14,7 +14,7 @@ import io.github.rafaeltavares91.aviationapi.exception.InvalidIcaoCodeException;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
-import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirport;
+import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedLookup;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
@@ -46,7 +46,7 @@ class AirportServiceTest {
     AirportServiceTest(@Mock AirportProvider provider, @Mock AirportCache cache) {
         this.provider = provider;
         this.cache = cache;
-        var properties = new AirportCacheProperties(Duration.ofHours(24), RETENTION);
+        var properties = new AirportCacheProperties(Duration.ofHours(24), RETENTION, Duration.ofHours(1));
         service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC), properties, metrics);
     }
 
@@ -63,7 +63,7 @@ class AirportServiceTest {
 
         assertThat(service.findByIcao("kmci")).isEqualTo(AIRPORT);
 
-        verify(cache).save(ICAO, AIRPORT, NOW, RETENTION);
+        verify(cache).save(ICAO, new CachedLookup(Optional.of(AIRPORT), NOW), RETENTION);
         assertThat(metrics.get("airport.cache.lookups").tag("result", "miss").counter().count()).isEqualTo(1);
     }
 
@@ -85,7 +85,7 @@ class AirportServiceTest {
 
         assertThat(service.findByIcao("KMCI")).isEqualTo(updated);
 
-        verify(cache).save(ICAO, updated, NOW, RETENTION);
+        verify(cache).save(ICAO, new CachedLookup(Optional.of(updated), NOW), RETENTION);
     }
 
     @Test
@@ -117,6 +117,17 @@ class AirportServiceTest {
     }
 
     @Test
+    void preservesNotFoundWhenNegativeCacheWriteFails() {
+        when(provider.findByIcao(ICAO)).thenReturn(Optional.empty());
+        doThrow(new AirportCacheException("write failed", new RuntimeException()))
+                .when(cache).save(ICAO, new CachedLookup(Optional.empty(), NOW), Duration.ofHours(1));
+
+        assertThatThrownBy(() -> service.findByIcao("KMCI")).isInstanceOf(AirportNotFoundException.class);
+        verify(cache).save(ICAO, new CachedLookup(Optional.empty(), NOW), Duration.ofHours(1));
+        assertThat(metrics.get("airport.cache.negative.writes").counter().count()).isZero();
+    }
+
+    @Test
     void fetchesFromProviderWhenCacheReadFails() {
         when(cache.findByIcao(ICAO)).thenThrow(new AirportCacheException("read failed", new RuntimeException()));
         when(provider.findByIcao(ICAO)).thenReturn(Optional.of(AIRPORT));
@@ -128,7 +139,7 @@ class AirportServiceTest {
     void returnsProviderResultWhenCacheWriteFails() {
         when(provider.findByIcao(ICAO)).thenReturn(Optional.of(AIRPORT));
         doThrow(new AirportCacheException("write failed", new RuntimeException()))
-                .when(cache).save(ICAO, AIRPORT, NOW, RETENTION);
+                .when(cache).save(ICAO, new CachedLookup(Optional.of(AIRPORT), NOW), RETENTION);
 
         assertThat(service.findByIcao("KMCI")).isEqualTo(AIRPORT);
     }
@@ -157,7 +168,7 @@ class AirportServiceTest {
             assertThat(second.get(2, TimeUnit.SECONDS)).isEqualTo(AIRPORT);
         }
         verify(provider).findByIcao(ICAO);
-        verify(cache).save(ICAO, AIRPORT, NOW, RETENTION);
+        verify(cache).save(ICAO, new CachedLookup(Optional.of(AIRPORT), NOW), RETENTION);
     }
 
     @Test
@@ -171,6 +182,6 @@ class AirportServiceTest {
     }
 
     private void cachedSince(Instant fetchedAt) {
-        when(cache.findByIcao(ICAO)).thenReturn(Optional.of(new CachedAirport(AIRPORT, fetchedAt)));
+        when(cache.findByIcao(ICAO)).thenReturn(Optional.of(new CachedLookup(Optional.of(AIRPORT), fetchedAt)));
     }
 }

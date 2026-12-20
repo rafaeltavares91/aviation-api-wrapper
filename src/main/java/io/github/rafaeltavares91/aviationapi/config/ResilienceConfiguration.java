@@ -1,5 +1,6 @@
 package io.github.rafaeltavares91.aviationapi.config;
 
+import io.github.rafaeltavares91.aviationapi.client.OutboundRateLimiter;
 import io.github.rafaeltavares91.aviationapi.config.properties.CircuitBreakerProperties;
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -26,6 +27,7 @@ public class ResilienceConfiguration {
                 .slowCallRateThreshold(properties.slowCallRate())
                 .waitDurationInOpenState(Duration.ofSeconds(30))
                 .permittedNumberOfCallsInHalfOpenState(3)
+                .ignoreExceptions(OutboundRateLimiter.PermitDenied.class)
                 .recordException(exception -> exception instanceof AirportProviderException)
                 .build();
         return CircuitBreakerRegistry.of(config);

@@ -1,6 +1,7 @@
 package io.github.rafaeltavares91.aviationapi.config;
 
 import io.github.rafaeltavares91.aviationapi.client.AviationWeatherClient;
+import io.github.rafaeltavares91.aviationapi.client.OutboundRateLimiter;
 import io.github.rafaeltavares91.aviationapi.client.ResilientAirportProvider;
 import io.github.rafaeltavares91.aviationapi.config.properties.AviationApiProperties;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
@@ -33,7 +34,7 @@ public class AviationWeatherConfiguration {
 
     @Bean
     AirportProvider airportProvider(
-            AviationWeatherClient client, CircuitBreaker circuitBreaker, Retry retry) {
-        return new ResilientAirportProvider(client, circuitBreaker, retry);
+            AviationWeatherClient client, CircuitBreaker circuitBreaker, Retry retry, OutboundRateLimiter limiter) {
+        return new ResilientAirportProvider(client, circuitBreaker, retry, limiter);
     }
 }

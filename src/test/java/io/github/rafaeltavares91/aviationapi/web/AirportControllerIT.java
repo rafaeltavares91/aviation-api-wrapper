@@ -5,14 +5,20 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.rafaeltavares91.aviationapi.client.OutboundRateLimiter;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.QueueDispatcher;
@@ -29,11 +35,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
-@SpringBootTest(properties = "aviation.rate-limit.requests=2")
+@SpringBootTest(properties = {"aviation.rate-limit.requests=2", "aviation.api.requests-per-minute=2"})
 @AutoConfigureMockMvc
 class AirportControllerIT {
     private static final String ENDPOINT = "/api/v1/airports/KMCI";
     private static final String CACHE_KEY = "aviation:airports:v2:KMCI";
+    private static final String QUOTA = "aviation:outbound:aviation-weather";
     private static final MockWebServer upstream = new MockWebServer();
     private static final GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
             .withExposedPorts(6379);
@@ -50,6 +57,12 @@ class AirportControllerIT {
     @Autowired
     private CircuitBreaker circuitBreaker;
 
+    @Autowired
+    private MeterRegistry metrics;
+
+    @Autowired
+    private OutboundRateLimiter limiter;
+
     private int initialRequests;
 
     @DynamicPropertySource
@@ -63,6 +76,7 @@ class AirportControllerIT {
     @BeforeEach
     void resetDependencies() {
         redisTemplate.delete(CACHE_KEY);
+        redisTemplate.delete(QUOTA);
         redisTemplate.delete("aviation:rate:127.0.0.1");
         redisTemplate.delete("aviation:rate:192.0.2.1");
         circuitBreaker.reset();
@@ -150,9 +164,7 @@ class AirportControllerIT {
 
     @Test
     void servesRetainedRedisEntryAfterBothAttemptsFail() throws Exception {
-        var icao = IcaoCode.of("KMCI");
-        var airport = new Airport(icao, "MCI", "Cached Kansas City Intl", "MO", "US", 39.2976, -94.7139, 312);
-        cache.save(icao, airport, Instant.now().minus(Duration.ofDays(2)), Duration.ofDays(7));
+        seedStaleAirport();
         upstream.enqueue(new MockResponse().setResponseCode(503));
         upstream.enqueue(new MockResponse().setResponseCode(503));
 
@@ -183,7 +195,7 @@ class AirportControllerIT {
         mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
 
         assertThat(cache.findByIcao(IcaoCode.of("KMCI")))
-                .get().extracting(entry -> entry.airport().name()).isEqualTo("Kansas City Intl");
+                .flatMap(AirportCache.CachedLookup::airport).map(Airport::name).contains("Kansas City Intl");
         assertRequests(1);
     }
 
@@ -199,6 +211,8 @@ class AirportControllerIT {
 
     @Test
     void returnsNotFoundForEmptyResults() throws Exception {
+        double hits = metrics.get("airport.cache.lookups").tag("result", "negative").counter().count();
+        double writes = metrics.get("airport.cache.negative.writes").counter().count();
         upstream.enqueue(new MockResponse().addHeader("Content-Type", "application/json").setBody("[]"));
 
         mockMvc.perform(get(ENDPOINT))
@@ -206,8 +220,13 @@ class AirportControllerIT {
                 .andExpect(jsonPath("$.code").value("AIRPORT_NOT_FOUND"))
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
+        mockMvc.perform(get("/api/v1/airports/kmci")).andExpect(status().isNotFound());
         assertRequests(1);
-        assertThat(redisTemplate.hasKey(CACHE_KEY)).isFalse();
+        assertThat(redisTemplate.getExpire(CACHE_KEY)).isBetween(3590L, 3600L);
+        assertThat(metrics.get("airport.cache.lookups").tag("result", "negative").counter().count())
+                .isEqualTo(hits + 1);
+        assertThat(metrics.get("airport.cache.negative.writes").counter().count()).isEqualTo(writes + 1);
+        assertThat(redisTemplate.opsForZSet().size(QUOTA)).isEqualTo(1L);
     }
 
     @Test
@@ -220,6 +239,103 @@ class AirportControllerIT {
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
         assertRequests(1);
+        assertThat(redisTemplate.hasKey(CACHE_KEY)).isFalse();
+    }
+
+    @Test
+    void noContentReplacesStaleDataUntilNegativeEntryExpires() throws Exception {
+        seedStaleAirport();
+        upstream.enqueue(new MockResponse().setResponseCode(204));
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isNotFound());
+        assertThat(cache.findByIcao(IcaoCode.of("KMCI"))).hasValueSatisfying(lookup ->
+                assertThat(lookup.airport()).isEmpty());
+
+        redisTemplate.expire(CACHE_KEY, Duration.ZERO);
+        upstream.enqueue(airportResponse());
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
+        assertRequests(2);
+    }
+
+    @Test
+    void retryConsumesLastPermitAndNextClientCannotBypassQuota() throws Exception {
+        double denied = permits("rejected");
+        upstream.enqueue(new MockResponse().setResponseCode(503));
+        upstream.enqueue(new MockResponse().setResponseCode(503));
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isServiceUnavailable());
+        assertThat(redisTemplate.hasKey(CACHE_KEY)).isFalse();
+        assertThat(redisTemplate.opsForZSet().size(QUOTA)).isEqualTo(2L);
+
+        mockMvc.perform(get("/api/v1/airports/KJFK").with(request -> {
+            request.setRemoteAddr("192.0.2.1");
+            return request;
+        })).andExpect(status().isServiceUnavailable());
+        assertThat(permits("rejected")).isEqualTo(denied + 1);
+        assertThat(circuitBreaker.getMetrics().getNumberOfFailedCalls()).isEqualTo(2);
+        assertRequests(2);
+    }
+
+    @Test
+    void fallsBackWhenRetryExceedsBudgetAndIgnoresExpiredPermits() throws Exception {
+        seedStaleAirport();
+        redisTemplate.opsForZSet().add(QUOTA, "expired", 1);
+        redisTemplate.opsForZSet().add(QUOTA, "recent", System.currentTimeMillis() * 1000.0);
+        upstream.enqueue(new MockResponse().setResponseCode(503));
+
+        mockMvc.perform(get(ENDPOINT))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Cached Kansas City Intl"));
+        assertThat(redisTemplate.opsForZSet().score(QUOTA, "expired")).isNull();
+        assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isEqualTo(1);
+        assertRequests(1);
+    }
+
+    @Test
+    void concurrentAttemptsCannotOverspendTheLastPermit() throws Exception {
+        limiter.acquire();
+        double allowed = permits("allowed");
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = IntStream.range(0, 10).mapToObj(i -> pool.submit(() -> {
+                start.await();
+                try {
+                    limiter.acquire();
+                    return true;
+                } catch (OutboundRateLimiter.PermitDenied denied) {
+                    return false;
+                }
+            })).toList();
+            start.countDown();
+            int successes = 0;
+            for (var attempt : attempts) {
+                if (attempt.get(5, TimeUnit.SECONDS)) {
+                    successes++;
+                }
+            }
+            assertThat(successes).isOne();
+        }
+        assertThat(permits("allowed")).isEqualTo(allowed + 1);
+        assertThat(redisTemplate.opsForZSet().size(QUOTA)).isEqualTo(2L);
+    }
+
+    @Test
+    void cannotCallProviderWithoutConfirmedPermit() throws Exception {
+        double unavailable = permits("unavailable");
+        redisTemplate.opsForValue().set(QUOTA, "wrong type");
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isServiceUnavailable());
+        assertThat(permits("unavailable")).isEqualTo(unavailable + 1);
+        assertThat(circuitBreaker.getMetrics().getNumberOfBufferedCalls()).isZero();
+        assertRequests(0);
+    }
+
+    private double permits(String result) {
+        return metrics.get("airport.outbound.permits").tag("result", result).counter().count();
+    }
+
+    private void seedStaleAirport() {
+        var icao = IcaoCode.of("KMCI");
+        var airport = new Airport(icao, "MCI", "Cached Kansas City Intl", "MO", "US", 39.2976, -94.7139, 312);
+        var lookup = new AirportCache.CachedLookup(Optional.of(airport), Instant.now().minus(Duration.ofDays(2)));
+        cache.save(icao, lookup, Duration.ofDays(7));
     }
 
     private void assertRequests(int expected) throws InterruptedException {
