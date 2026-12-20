@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import io.github.rafaeltavares91.aviationapi.client.OutboundRateLimiter;
+import io.github.rafaeltavares91.aviationapi.client.AviationWeatherRateLimiter;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
@@ -61,7 +61,7 @@ class AirportControllerIT {
     private MeterRegistry metrics;
 
     @Autowired
-    private OutboundRateLimiter limiter;
+    private AviationWeatherRateLimiter limiter;
 
     private int initialRequests;
 
@@ -195,7 +195,7 @@ class AirportControllerIT {
         mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
 
         assertThat(cache.findByIcao(IcaoCode.of("KMCI")))
-                .flatMap(AirportCache.CachedLookup::airport).map(Airport::name).contains("Kansas City Intl");
+                .flatMap(AirportCache.CachedAirportResult::airport).map(Airport::name).contains("Kansas City Intl");
         assertRequests(1);
     }
 
@@ -300,7 +300,7 @@ class AirportControllerIT {
                 try {
                     limiter.acquire();
                     return true;
-                } catch (OutboundRateLimiter.PermitDenied denied) {
+                } catch (AviationWeatherRateLimiter.OutboundRequestDeniedException denied) {
                     return false;
                 }
             })).toList();
@@ -334,7 +334,7 @@ class AirportControllerIT {
     private void seedStaleAirport() {
         var icao = IcaoCode.of("KMCI");
         var airport = new Airport(icao, "MCI", "Cached Kansas City Intl", "MO", "US", 39.2976, -94.7139, 312);
-        var lookup = new AirportCache.CachedLookup(Optional.of(airport), Instant.now().minus(Duration.ofDays(2)));
+        var lookup = new AirportCache.CachedAirportResult(Optional.of(airport), Instant.now().minus(Duration.ofDays(2)));
         cache.save(icao, lookup, Duration.ofDays(7));
     }
 

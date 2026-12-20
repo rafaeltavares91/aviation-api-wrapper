@@ -8,12 +8,12 @@ import java.util.Objects;
 import java.util.Optional;
 
 public interface AirportCache {
-    Optional<CachedLookup> findByIcao(IcaoCode icao);
+    Optional<CachedAirportResult> findByIcao(IcaoCode icao);
 
-    void save(IcaoCode icao, CachedLookup lookup, Duration ttl);
+    void save(IcaoCode icao, CachedAirportResult lookup, Duration ttl);
 
-    record CachedLookup(Optional<Airport> airport, Instant fetchedAt) {
-        public CachedLookup {
+    record CachedAirportResult(Optional<Airport> airport, Instant fetchedAt) {
+        public CachedAirportResult {
             Objects.requireNonNull(airport);
             Objects.requireNonNull(fetchedAt);
         }

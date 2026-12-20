@@ -7,7 +7,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
+import io.github.rafaeltavares91.aviationapi.exception.AirportDataProviderException;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import java.net.SocketTimeoutException;
@@ -83,8 +83,8 @@ class AviationWeatherClientTest {
         assertThat(fetchFailure().retryable()).isTrue();
     }
 
-    private AirportProviderException fetchFailure() {
-        return catchThrowableOfType(AirportProviderException.class, () -> client.fetchByIcao(ICAO));
+    private AirportDataProviderException fetchFailure() {
+        return catchThrowableOfType(AirportDataProviderException.class, () -> client.fetchByIcao(ICAO));
     }
 
     private void respondWith(ResponseCreator response) {

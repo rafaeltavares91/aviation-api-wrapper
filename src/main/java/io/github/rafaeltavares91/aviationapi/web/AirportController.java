@@ -14,9 +14,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class AirportController {
 
     private final AirportService airportService;
-    private final AirportRateLimiter rateLimiter;
+    private final InboundRateLimiter rateLimiter;
 
-    public AirportController(AirportService airportService, AirportRateLimiter rateLimiter) {
+    public AirportController(AirportService airportService, InboundRateLimiter rateLimiter) {
         this.airportService = airportService;
         this.rateLimiter = rateLimiter;
     }

@@ -9,11 +9,11 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
-final class AirportLookups {
+final class AirportLookupCoordinator {
     private final ConcurrentHashMap<IcaoCode, CompletableFuture<Airport>> pending = new ConcurrentHashMap<>();
     private final Counter shared;
 
-    AirportLookups(MeterRegistry registry) {
+    AirportLookupCoordinator(MeterRegistry registry) {
         shared = registry.counter("airport.lookups.shared");
     }
 

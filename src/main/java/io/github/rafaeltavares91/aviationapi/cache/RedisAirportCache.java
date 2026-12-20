@@ -24,14 +24,14 @@ public class RedisAirportCache implements AirportCache {
     }
 
     @Override
-    public Optional<CachedLookup> findByIcao(IcaoCode icao) {
+    public Optional<CachedAirportResult> findByIcao(IcaoCode icao) {
         String key = key(icao);
         try {
             String value = redis.opsForValue().get(key);
             if (value == null) {
                 return Optional.empty();
             }
-            return Optional.of(objectMapper.readValue(value, CachedLookup.class));
+            return Optional.of(objectMapper.readValue(value, CachedAirportResult.class));
         } catch (JacksonException exception) {
             log.warn("Could not deserialize cached airport {}", icao.value(), exception);
             throw new AirportCacheException("Could not read airport cache", exception);
@@ -42,7 +42,7 @@ public class RedisAirportCache implements AirportCache {
     }
 
     @Override
-    public void save(IcaoCode icao, CachedLookup lookup, Duration ttl) {
+    public void save(IcaoCode icao, CachedAirportResult lookup, Duration ttl) {
         try {
             redis.opsForValue().set(key(icao), objectMapper.writeValueAsString(lookup), ttl);
         } catch (JacksonException exception) {

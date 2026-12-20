@@ -4,9 +4,9 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "aviation.api")
-public record AviationApiProperties(
+public record AviationWeatherProperties(
         String baseUrl, String userAgent, Duration connectTimeout, Duration readTimeout, int requestsPerMinute) {
-    public AviationApiProperties {
+    public AviationWeatherProperties {
         if (requestsPerMinute < 1 || requestsPerMinute > 100) {
             throw new IllegalArgumentException("requests-per-minute must be between 1 and 100");
         }

@@ -73,13 +73,13 @@ Testcontainers starts Redis. MockWebServer simulates Aviation Weather, so tests 
 
 ## Architecture and trade-offs
 
-The assignment has one use case, so the package structure is deliberately simple. `web` handles HTTP and `service` coordinates lookups. The `client` and `cache` packages implement `AirportProvider` and `AirportCache`, keeping integrations replaceable without extra layers.
+The assignment has one use case, so the package structure is deliberately simple. `web` handles HTTP and `service` coordinates lookups. The `client` and `cache` packages implement `AirportDataProvider` and `AirportCache`, keeping integrations replaceable without extra layers.
 
 ### Concurrent lookups
 
 **Redis shares results across replicas. Each JVM coordinates work in progress.**
 
-[AirportLookups](src/main/java/io/github/rafaeltavares91/aviationapi/service/AirportLookups.java) uses `ConcurrentHashMap.putIfAbsent` to register a `CompletableFuture` per ICAO. The first caller for `KMCI` checks Redis and fetches fresh data if needed. Other `KMCI` requests await the same result or failure while `KJFK` proceeds independently. Completion removes the entry.
+[AirportLookupCoordinator](src/main/java/io/github/rafaeltavares91/aviationapi/service/AirportLookupCoordinator.java) uses `ConcurrentHashMap.putIfAbsent` to register a `CompletableFuture` per ICAO. The first caller for `KMCI` checks Redis and fetches fresh data if needed. Other `KMCI` requests await the same result or failure while `KJFK` proceeds independently. Completion removes the entry.
 
 This singleflight approach avoids distributed locks. On a cold cache, three replicas can still start three independent lookups for the same airport. All three draw from the same outbound budget.
 

@@ -1,14 +1,14 @@
 package io.github.rafaeltavares91.aviationapi.exception;
 
-public class AirportProviderException extends RuntimeException {
+public class AirportDataProviderException extends RuntimeException {
     private final boolean retryable;
 
-    public AirportProviderException(String message, boolean retryable) {
+    public AirportDataProviderException(String message, boolean retryable) {
         super(message);
         this.retryable = retryable;
     }
 
-    public AirportProviderException(String message, boolean retryable, Throwable cause) {
+    public AirportDataProviderException(String message, boolean retryable, Throwable cause) {
         super(message, cause);
         this.retryable = retryable;
     }

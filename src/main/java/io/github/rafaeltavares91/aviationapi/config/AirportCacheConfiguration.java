@@ -8,7 +8,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
-public class CacheConfiguration {
+public class AirportCacheConfiguration {
 
     @Bean
     AirportCache airportCache(StringRedisTemplate redis, ObjectMapper objectMapper) {

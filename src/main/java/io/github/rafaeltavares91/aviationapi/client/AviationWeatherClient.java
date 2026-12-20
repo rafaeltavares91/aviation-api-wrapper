@@ -1,7 +1,7 @@
 package io.github.rafaeltavares91.aviationapi.client;
 
 import io.github.rafaeltavares91.aviationapi.client.dto.AviationWeatherAirportResponse;
-import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
+import io.github.rafaeltavares91.aviationapi.exception.AirportDataProviderException;
 import io.github.rafaeltavares91.aviationapi.exception.InvalidIcaoCodeException;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
@@ -30,25 +30,25 @@ public final class AviationWeatherClient {
             }
             var airports = response.getBody();
             if (response.getStatusCode().value() != 200 || airports == null) {
-                throw new AirportProviderException("Unexpected Aviation Weather response", false);
+                throw new AirportDataProviderException("Unexpected Aviation Weather response", false);
             }
             if (airports.length == 0) {
                 return Optional.empty();
             }
             if (airports[0] == null) {
-                throw new AirportProviderException("Aviation Weather returned a null airport", false);
+                throw new AirportDataProviderException("Aviation Weather returned a null airport", false);
             }
             return Optional.of(airports[0].toAirport(icao));
         } catch (InvalidIcaoCodeException exception) {
-            throw new AirportProviderException("Aviation Weather returned invalid airport data", false, exception);
+            throw new AirportDataProviderException("Aviation Weather returned invalid airport data", false, exception);
         } catch (RestClientResponseException exception) {
             int status = exception.getStatusCode().value();
             boolean retryable = exception.getStatusCode().is5xxServerError();
-            throw new AirportProviderException("Aviation Weather returned HTTP " + status, retryable, exception);
+            throw new AirportDataProviderException("Aviation Weather returned HTTP " + status, retryable, exception);
         } catch (ResourceAccessException exception) {
-            throw new AirportProviderException("Aviation Weather request timed out or could not connect", true, exception);
+            throw new AirportDataProviderException("Aviation Weather request timed out or could not connect", true, exception);
         } catch (RestClientException exception) {
-            throw new AirportProviderException("Aviation Weather returned an unreadable response", false, exception);
+            throw new AirportDataProviderException("Aviation Weather returned an unreadable response", false, exception);
         }
     }
 }
