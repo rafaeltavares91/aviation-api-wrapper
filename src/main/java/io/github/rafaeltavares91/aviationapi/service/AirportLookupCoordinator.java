@@ -8,16 +8,18 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import org.springframework.stereotype.Component;
 
-final class AirportLookupCoordinator {
+@Component
+public final class AirportLookupCoordinator {
     private final ConcurrentHashMap<IcaoCode, CompletableFuture<Airport>> pending = new ConcurrentHashMap<>();
     private final Counter shared;
 
-    AirportLookupCoordinator(MeterRegistry registry) {
+    public AirportLookupCoordinator(MeterRegistry registry) {
         shared = registry.counter("airport.lookups.shared");
     }
 
-    Airport share(IcaoCode icao, Supplier<Airport> lookup) {
+    public Airport share(IcaoCode icao, Supplier<Airport> lookup) {
         var result = new CompletableFuture<Airport>();
         var existing = pending.putIfAbsent(icao, result);
         if (existing != null) {

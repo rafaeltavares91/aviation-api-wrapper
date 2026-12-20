@@ -5,13 +5,12 @@ import io.github.rafaeltavares91.aviationapi.exception.AirportCacheException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportNotFoundException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportDataProviderException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportDataUnavailableException;
+import io.github.rafaeltavares91.aviationapi.metrics.AirportCacheMetrics;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirportResult;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportDataProvider;
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
@@ -24,25 +23,21 @@ public final class AirportService {
     private final Clock clock;
     private final AirportCacheProperties cacheProperties;
     private final AirportLookupCoordinator lookups;
-    private final Counter hits;
-    private final Counter misses;
-    private final Counter fallbacks;
-    private final Counter negativeHits;
-    private final Counter negativeWrites;
+    private final AirportCacheMetrics metrics;
 
     public AirportService(
-            AirportDataProvider provider, AirportCache cache, Clock clock,
-            AirportCacheProperties cacheProperties, MeterRegistry registry) {
+            AirportDataProvider provider,
+            AirportCache cache,
+            Clock clock,
+            AirportCacheProperties cacheProperties,
+            AirportLookupCoordinator lookups,
+            AirportCacheMetrics metrics) {
         this.provider = provider;
         this.cache = cache;
         this.clock = clock;
         this.cacheProperties = cacheProperties;
-        this.lookups = new AirportLookupCoordinator(registry);
-        this.hits = registry.counter("airport.cache.lookups", "result", "hit");
-        this.misses = registry.counter("airport.cache.lookups", "result", "miss");
-        this.fallbacks = registry.counter("airport.cache.fallbacks");
-        this.negativeHits = registry.counter("airport.cache.lookups", "result", "negative");
-        this.negativeWrites = registry.counter("airport.cache.negative.writes");
+        this.lookups = lookups;
+        this.metrics = metrics;
     }
 
     public Airport findByIcao(String rawIcao) {
@@ -55,17 +50,17 @@ public final class AirportService {
         Optional<CachedAirportResult> cached = findCached(icao);
 
         if (cached.isPresent() && cached.get().isNegative()) {
-            negativeHits.increment();
+            metrics.recordNegativeHit();
             throw new AirportNotFoundException(icao);
         }
 
         var fresh = cached.filter(entry -> entry.isWithin(now, cacheProperties.freshFor()))
                 .flatMap(CachedAirportResult::airport);
         if (fresh.isPresent()) {
-            hits.increment();
+            metrics.recordHit();
             return fresh.get();
         }
-        misses.increment();
+        metrics.recordMiss();
         return refresh(icao, cached, now);
     }
 
@@ -78,7 +73,7 @@ public final class AirportService {
             Airport fallback = cached.filter(entry -> entry.isWithin(now, cacheProperties.retainFor()))
                     .flatMap(CachedAirportResult::airport)
                     .orElseThrow(() -> new AirportDataUnavailableException(icao, exception));
-            fallbacks.increment();
+            metrics.recordFallback();
             return fallback;
         }
     }
@@ -96,7 +91,7 @@ public final class AirportService {
             var ttl = result.isPresent() ? cacheProperties.retainFor() : cacheProperties.negativeTtl();
             cache.save(icao, new CachedAirportResult(result, clock.instant()), ttl);
             if (result.isEmpty()) {
-                negativeWrites.increment();
+                metrics.recordNegativeWrite();
             }
         } catch (AirportCacheException ignored) {
             // Preserve the provider's result even when Redis cannot store it.

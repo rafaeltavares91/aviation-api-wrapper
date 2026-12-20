@@ -11,6 +11,7 @@ import io.github.rafaeltavares91.aviationapi.exception.AirportNotFoundException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportDataProviderException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportDataUnavailableException;
 import io.github.rafaeltavares91.aviationapi.exception.InvalidIcaoCodeException;
+import io.github.rafaeltavares91.aviationapi.metrics.AirportCacheMetrics;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
@@ -47,7 +48,13 @@ class AirportServiceTest {
         this.provider = provider;
         this.cache = cache;
         var properties = new AirportCacheProperties(Duration.ofHours(24), RETENTION, Duration.ofHours(1));
-        service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC), properties, metrics);
+        service = new AirportService(
+                provider,
+                cache,
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                properties,
+                new AirportLookupCoordinator(metrics),
+                new AirportCacheMetrics(metrics));
     }
 
     @Test

@@ -2,8 +2,7 @@ package io.github.rafaeltavares91.aviationapi.client;
 
 import io.github.rafaeltavares91.aviationapi.config.properties.AviationWeatherProperties;
 import io.github.rafaeltavares91.aviationapi.exception.AirportDataProviderException;
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
+import io.github.rafaeltavares91.aviationapi.metrics.AviationWeatherRateLimitMetrics;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -29,16 +28,15 @@ public class AviationWeatherRateLimiter {
 
     private final StringRedisTemplate redis;
     private final String limit;
-    private final Counter allowed;
-    private final Counter rejected;
-    private final Counter unavailable;
+    private final AviationWeatherRateLimitMetrics metrics;
 
-    public AviationWeatherRateLimiter(StringRedisTemplate redis, AviationWeatherProperties properties, MeterRegistry registry) {
+    public AviationWeatherRateLimiter(
+            StringRedisTemplate redis,
+            AviationWeatherProperties properties,
+            AviationWeatherRateLimitMetrics metrics) {
         this.redis = redis;
-        limit = Integer.toString(properties.requestsPerMinute());
-        allowed = registry.counter("airport.outbound.permits", "result", "allowed");
-        rejected = registry.counter("airport.outbound.permits", "result", "rejected");
-        unavailable = registry.counter("airport.outbound.permits", "result", "unavailable");
+        this.limit = Integer.toString(properties.requestsPerMinute());
+        this.metrics = metrics;
     }
 
     public void acquire() {
@@ -46,19 +44,19 @@ public class AviationWeatherRateLimiter {
         try {
             result = redis.execute(RESERVE, List.of(KEY), limit, UUID.randomUUID().toString());
         } catch (DataAccessException exception) {
-            unavailable.increment();
+            metrics.recordUnavailable();
             log.warn("Could not reserve Aviation Weather quota: {}", exception.getMessage());
             throw new OutboundRequestDeniedException("Aviation Weather quota unavailable", exception);
         }
         if (result == null) {
-            unavailable.increment();
+            metrics.recordUnavailable();
             throw new OutboundRequestDeniedException("Missing Aviation Weather quota response", null);
         }
         if (result == 0) {
-            rejected.increment();
+            metrics.recordRejected();
             throw new OutboundRequestDeniedException("Aviation Weather quota exhausted", null);
         }
-        allowed.increment();
+        metrics.recordAllowed();
     }
 
     public static final class OutboundRequestDeniedException extends AirportDataProviderException {
