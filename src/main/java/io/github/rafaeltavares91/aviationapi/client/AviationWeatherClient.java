@@ -1,20 +1,19 @@
 package io.github.rafaeltavares91.aviationapi.client;
 
+import io.github.rafaeltavares91.aviationapi.client.dto.AviationWeatherAirportResponse;
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 public final class AviationWeatherClient {
-    private static final ParameterizedTypeReference<List<Map<String, Object>>> RESPONSE_TYPE =
+    private static final ParameterizedTypeReference<List<AviationWeatherAirportResponse>> RESPONSE_TYPE =
             new ParameterizedTypeReference<>() {};
 
     private final RestClient restClient;
@@ -25,16 +24,15 @@ public final class AviationWeatherClient {
 
     public Optional<Airport> fetchByIcao(IcaoCode icao) {
         try {
-            ResponseEntity<List<Map<String, Object>>> response = restClient.get()
+            List<AviationWeatherAirportResponse> airports = restClient.get()
                     .uri("/airport?ids={icao}&format=json", icao.value())
                     .retrieve()
-                    .toEntity(RESPONSE_TYPE);
+                    .body(RESPONSE_TYPE);
 
-            List<Map<String, Object>> airports = response.getBody();
             if (airports == null || airports.isEmpty()) {
                 return Optional.empty();
             }
-            return airports.stream().findFirst().map(result -> toAirport(icao, result));
+            return Optional.of(toAirport(icao, airports.getFirst()));
         } catch (RestClientResponseException exception) {
             int status = exception.getStatusCode().value();
             boolean retryable = exception.getStatusCode().is5xxServerError();
@@ -46,38 +44,38 @@ public final class AviationWeatherClient {
         }
     }
 
-    private Airport toAirport(IcaoCode requestedIcao, Map<String, Object> result) {
+    private Airport toAirport(IcaoCode requestedIcao, AviationWeatherAirportResponse result) {
         try {
-            String responseIcaoValue = string(result.get("icaoId"));
+            String responseIcaoValue = string(result.icaoId());
             IcaoCode responseIcao = IcaoCode.of(
                     responseIcaoValue == null ? requestedIcao.value() : responseIcaoValue);
             return new Airport(
                     responseIcao,
-                    string(result.get("iataId")),
-                    string(result.get("name")),
-                    string(result.get("state")),
-                    string(result.get("country")),
-                    decimal(result.get("lat")),
-                    decimal(result.get("lon")),
-                    integer(result.get("elev")));
+                    string(result.iataId()),
+                    string(result.name()),
+                    string(result.state()),
+                    string(result.country()),
+                    decimal(result.lat()),
+                    decimal(result.lon()),
+                    integer(result.elev()));
         } catch (RuntimeException exception) {
             throw new AirportProviderException("Aviation Weather returned invalid airport data", false, exception);
         }
     }
 
-    private String string(Object value) {
+    private String string(String value) {
         if (value == null) {
             return null;
         }
-        String text = value.toString().trim();
+        String text = value.trim();
         return text.isEmpty() ? null : text;
     }
 
-    private Double decimal(Object value) {
-        return value instanceof Number number ? number.doubleValue() : null;
+    private Double decimal(Number value) {
+        return value == null ? null : value.doubleValue();
     }
 
-    private Integer integer(Object value) {
-        return value instanceof Number number ? number.intValue() : null;
+    private Integer integer(Number value) {
+        return value == null ? null : value.intValue();
     }
 }

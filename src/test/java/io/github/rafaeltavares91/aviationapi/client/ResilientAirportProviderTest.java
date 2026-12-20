@@ -1,45 +1,42 @@
 package io.github.rafaeltavares91.aviationapi.client;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
-import java.time.Duration;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ResilientAirportProviderTest {
-
     @Test
-    void opensCircuitAfterConfiguredFailureThreshold() {
-        AtomicInteger calls = new AtomicInteger();
-        AviationWeatherClient client = mock(AviationWeatherClient.class);
-        doAnswer(invocation -> {
-            calls.incrementAndGet();
-            throw new AirportProviderException("provider down", false);
-        }).when(client).fetchByIcao(any(IcaoCode.class));
-        CircuitBreaker circuitBreaker = CircuitBreaker.of("test", CircuitBreakerConfig.custom()
+    void openCircuitBlocksFurtherRequestsToTheClient() {
+        var icao = IcaoCode.of("KMCI");
+        var client = mock(AviationWeatherClient.class);
+        when(client.fetchByIcao(icao)).thenThrow(new AirportProviderException("provider down", false));
+        var breaker = CircuitBreaker.of("test", CircuitBreakerConfig.custom()
                 .slidingWindowSize(2)
                 .minimumNumberOfCalls(2)
                 .failureRateThreshold(50)
-                .waitDurationInOpenState(Duration.ofSeconds(30))
                 .build());
-        Retry retry = Retry.of("test", RetryConfig.custom().maxAttempts(1).build());
-        ResilientAirportProvider provider = new ResilientAirportProvider(client, circuitBreaker, retry);
+        var retry = Retry.of("test", RetryConfig.custom().maxAttempts(1).build());
+        var provider = new ResilientAirportProvider(client, breaker, retry);
 
-        assertThrows(AirportProviderException.class, () -> provider.findByIcao(IcaoCode.of("KMCI")));
-        assertThrows(AirportProviderException.class, () -> provider.findByIcao(IcaoCode.of("KMCI")));
-        assertThrows(AirportProviderException.class, () -> provider.findByIcao(IcaoCode.of("KMCI")));
+        assertThatThrownBy(() -> provider.findByIcao(icao)).isInstanceOf(AirportProviderException.class);
+        assertThatThrownBy(() -> provider.findByIcao(icao)).isInstanceOf(AirportProviderException.class);
+        assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
 
-        assertEquals(2, calls.get());
-        assertEquals(CircuitBreaker.State.OPEN, circuitBreaker.getState());
+        assertThatThrownBy(() -> provider.findByIcao(icao))
+                .isInstanceOf(AirportProviderException.class)
+                .hasCauseInstanceOf(CallNotPermittedException.class);
+        verify(client, times(2)).fetchByIcao(icao);
     }
 }
