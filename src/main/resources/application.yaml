@@ -10,6 +10,12 @@ server:
   port: ${SERVER_PORT:8080}
 
 aviation:
+  rate-limit:
+    requests: ${AVIATION_RATE_LIMIT_REQUESTS:60}
+    window: ${AVIATION_RATE_LIMIT_WINDOW:1m}
+  circuit-breaker:
+    slow-call-duration: ${AVIATION_SLOW_CALL_DURATION:2s}
+    slow-call-rate: ${AVIATION_SLOW_CALL_RATE:50}
   api:
     base-url: ${AVIATION_API_BASE_URL:https://aviationweather.gov/api/data}
     user-agent: ${AVIATION_API_USER_AGENT:aviation-api-wrapper/1.0}

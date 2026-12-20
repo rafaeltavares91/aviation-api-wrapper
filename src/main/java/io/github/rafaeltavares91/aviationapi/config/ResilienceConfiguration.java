@@ -1,5 +1,6 @@
 package io.github.rafaeltavares91.aviationapi.config;
 
+import io.github.rafaeltavares91.aviationapi.config.properties.CircuitBreakerProperties;
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -16,11 +17,13 @@ import org.springframework.context.annotation.Configuration;
 public class ResilienceConfiguration {
 
     @Bean
-    CircuitBreakerRegistry aviationCircuitBreakerRegistry() {
+    CircuitBreakerRegistry aviationCircuitBreakerRegistry(CircuitBreakerProperties properties) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowSize(10)
                 .minimumNumberOfCalls(5)
                 .failureRateThreshold(50)
+                .slowCallDurationThreshold(properties.slowCallDuration())
+                .slowCallRateThreshold(properties.slowCallRate())
                 .waitDurationInOpenState(Duration.ofSeconds(30))
                 .permittedNumberOfCallsInHalfOpenState(3)
                 .recordException(exception -> exception instanceof AirportProviderException)

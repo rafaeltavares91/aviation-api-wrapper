@@ -1,44 +1,21 @@
 # Aviation API Wrapper
 
-Spring Boot service that looks up airport details by ICAO code using the Aviation Weather public API.
-
-## Requirements
-
-- Java 21+
-- Docker Compose
+A Spring Boot service that looks up airports by ICAO code. After a successful lookup, **repeat requests can skip Aviation Weather for 24 hours**. If the provider goes offline, the service can still return airport details cached up to **7 days** ago.
 
 ## Run locally
 
-Start Redis:
+Use **Java 25** and Docker with Compose. Start Redis, then run the application with the Gradle wrapper.
 
 ```bash
 docker compose up -d redis
-```
-
-Run the Spring application on the host:
-
-```bash
 ./gradlew bootRun
 ```
 
-The default endpoint is `http://localhost:8080/api/v1/airports/KMCI`. Redis defaults to `localhost:6379`. Set `REDIS_HOST`, `REDIS_PORT`, `SERVER_PORT`, `AVIATION_API_BASE_URL`, or `AVIATION_API_USER_AGENT` to override local settings.
+In another terminal, try the same lookup twice. The first request populates Redis on a cache miss. The second reads from Redis.
 
-Stop Redis with `docker compose down`.
-
-### Cache and HTTP settings
-
-| Property | Environment variable | Default |
-| --- | --- | --- |
-| `aviation.cache.fresh-for` | `AVIATION_CACHE_FRESH_FOR` | `24h` |
-| `aviation.cache.retain-for` | `AVIATION_CACHE_RETAIN_FOR` | `7d` |
-| `aviation.api.connect-timeout` | `AVIATION_API_CONNECT_TIMEOUT` | `2s` |
-| `aviation.api.read-timeout` | `AVIATION_API_READ_TIMEOUT` | `3s` |
-
-Retention includes the fresh period. The application rejects negative freshness, retention shorter than freshness, and retention or HTTP timeouts below 1 ms.
-
-## API
-
-`GET /api/v1/airports/{icao}` returns airport metadata:
+```bash
+curl -i http://localhost:8080/api/v1/airports/kmci
+```
 
 ```json
 {
@@ -53,15 +30,28 @@ Retention includes the fresh period. The application rejects negative freshness,
 }
 ```
 
-ICAO values are four letters and are normalized to uppercase. Invalid codes return `400`, missing airports return `404`, and upstream failures without a usable cache entry return `503`. The service maps provider HTTP 204 responses to an airport not found result.
+Stop the application with Ctrl+C and Redis with `docker compose down`.
 
-## Architecture and resilience
+## Lookup behavior
 
-The `web` package exposes the HTTP API. `AirportService` coordinates lookups through the `AirportProvider` and `AirportCache` interfaces in `service.port`. The `client` package handles Aviation Weather requests and resilience, and `cache` implements Redis storage. Spring binds HTTP and cache settings to separate records in `config.properties`.
+`GET /api/v1/airports/{icao}` accepts four letters, trims whitespace and normalizes the code to uppercase. Errors include a machine-readable `code` and a human-readable `message`.
 
-The service caches airport responses for 24 hours as fresh data and retains them for up to 7 days for fallback. When provider calls fail or the circuit is open, a retained entry is returned; without one, the API returns `503`. The upstream adapter uses a 2-second connection timeout, 3-second read timeout, and a custom User-Agent. Resilience4j retries a transient timeout, connection, or 5xx failure once; it does not retry a 429. The circuit opens after at least 5 calls in a 10-call window with a 50% failure rate, waits 30 seconds, then allows 3 half-open probes.
+| HTTP | Error code | When |
+| --- | --- | --- |
+| 400 | `INVALID_ICAO` | Invalid input is rejected before looking up airport data. |
+| 429 | `RATE_LIMIT_EXCEEDED` | The client exceeded 60 requests per minute. `Retry-After` gives the remaining seconds. |
+| 404 | `AIRPORT_NOT_FOUND` | Aviation Weather returns no match, even if an older entry exists. |
+| 503 | `AIRPORT_DATA_UNAVAILABLE` | The provider fails or the circuit is open and no usable cached entry exists. |
 
-Health and readiness probes are available under `/actuator/health`. JVM and circuit-breaker metrics are exposed under `/actuator/metrics`.
+## Design decisions
+
+- **Shared cache.** Airport metadata changes infrequently, so replicas share Redis entries. Within each instance, simultaneous requests for the same ICAO share one lookup, including retries and fallback.
+- **Rate limiting.** Redis tracks a fixed window per client IP across replicas. If Redis fails, live lookups continue without enforcement. Behind a proxy, configure trusted forwarding so clients do not share the proxy's quota.
+- **Timeouts and retries.** Each attempt has a 2s connection timeout and a 3s read timeout. Resilience4j retries connection failures, timeouts and HTTP 5xx once after 200ms. HTTP 429 is never retried.
+- **Circuit breaker.** After at least 5 attempts, the circuit opens if 50% fail or 50% exceed 2s in the last 10 attempts. Requests can immediately use cached data. After 30s, up to 3 probes check for recovery.
+- **Replaceable integrations.** `AirportService` depends on `AirportProvider` and `AirportCache`. A new provider can implement the same interface without changing the controller or cache policy.
+
+See [application.yaml](src/main/resources/application.yaml) for overrides. Actuator exposes `/actuator/health` and `/actuator/metrics`. Track `airport.cache.lookups` (hit or miss), `airport.cache.fallbacks` and `airport.lookups.shared`. A stale entry counts as a miss before any fallback.
 
 ## Tests
 
@@ -69,14 +59,8 @@ Health and readiness probes are available under `/actuator/health`. JVM and circ
 ./gradlew test
 ```
 
-The unit tests run without external services. Integration tests use Testcontainers to start Redis and an in-process mock HTTP server for the upstream API, so Docker must be available.
-
-## Assumptions
-
-- Airport data is sufficiently stable for a 24-hour fresh cache and a 7-day fallback window.
-- Redis is the only local infrastructure dependency; the Spring application runs on the host.
-- No authentication, frontend, or airport operations beyond ICAO lookup are in scope.
+Integration tests use Testcontainers for Redis and MockWebServer for Aviation Weather. Only Docker needs to be running. [GitHub Actions](.github/workflows/ci.yml) builds and tests every push and pull request on Java 25.
 
 ## AI assistance
 
-AI tools were used to help plan the architecture and generate an initial implementation. The code and design decisions were reviewed and adapted for this project.
+AI assisted with architecture planning, implementation, refactoring, tests and documentation. Generated code was reviewed and adapted during development.

@@ -10,6 +10,8 @@ import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirport;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
@@ -21,23 +23,39 @@ public final class AirportService {
     private final AirportCache cache;
     private final Clock clock;
     private final AirportCacheProperties cacheProperties;
+    private final AirportLookups lookups;
+    private final Counter hits;
+    private final Counter misses;
+    private final Counter fallbacks;
 
     public AirportService(
-            AirportProvider provider, AirportCache cache, Clock clock, AirportCacheProperties cacheProperties) {
+            AirportProvider provider, AirportCache cache, Clock clock,
+            AirportCacheProperties cacheProperties, MeterRegistry registry) {
         this.provider = provider;
         this.cache = cache;
         this.clock = clock;
         this.cacheProperties = cacheProperties;
+        this.lookups = new AirportLookups(registry);
+        this.hits = registry.counter("airport.cache.lookups", "result", "hit");
+        this.misses = registry.counter("airport.cache.lookups", "result", "miss");
+        this.fallbacks = registry.counter("airport.cache.fallbacks");
     }
 
     public Airport findByIcao(String rawIcao) {
         IcaoCode icao = IcaoCode.of(rawIcao);
+        return lookups.share(icao, () -> lookup(icao));
+    }
+
+    private Airport lookup(IcaoCode icao) {
         Instant now = clock.instant();
         Optional<CachedAirport> cached = findCached(icao);
 
-        return cached.filter(entry -> entry.isWithin(now, cacheProperties.freshFor()))
-                .map(CachedAirport::airport)
-                .orElseGet(() -> refresh(icao, cached, now));
+        if (cached.isPresent() && cached.get().isWithin(now, cacheProperties.freshFor())) {
+            hits.increment();
+            return cached.get().airport();
+        }
+        misses.increment();
+        return refresh(icao, cached, now);
     }
 
     private Airport refresh(IcaoCode icao, Optional<CachedAirport> cached, Instant now) {
@@ -46,9 +64,11 @@ public final class AirportService {
             saveCached(icao, airport);
             return airport;
         } catch (AirportProviderException exception) {
-            return cached.filter(entry -> entry.isWithin(now, cacheProperties.retainFor()))
+            Airport fallback = cached.filter(entry -> entry.isWithin(now, cacheProperties.retainFor()))
                     .map(CachedAirport::airport)
                     .orElseThrow(() -> new AirportUnavailableException(icao, exception));
+            fallbacks.increment();
+            return fallback;
         }
     }
 

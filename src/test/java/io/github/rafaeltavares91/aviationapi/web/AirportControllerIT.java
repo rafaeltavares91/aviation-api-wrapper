@@ -29,7 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 
-@SpringBootTest
+@SpringBootTest(properties = "aviation.rate-limit.requests=2")
 @AutoConfigureMockMvc
 class AirportControllerIT {
     private static final String ENDPOINT = "/api/v1/airports/KMCI";
@@ -63,6 +63,8 @@ class AirportControllerIT {
     @BeforeEach
     void resetDependencies() {
         redisTemplate.delete(CACHE_KEY);
+        redisTemplate.delete("aviation:rate:127.0.0.1");
+        redisTemplate.delete("aviation:rate:192.0.2.1");
         circuitBreaker.reset();
         var dispatcher = new QueueDispatcher();
         dispatcher.setFailFast(true);
@@ -74,6 +76,52 @@ class AirportControllerIT {
     static void stopDependencies() throws IOException {
         upstream.shutdown();
         redis.stop();
+    }
+
+    @Test
+    void limitsRequestsPerAddressAndAllowsANewWindowAfterExpiry() throws Exception {
+        upstream.enqueue(airportResponse());
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
+
+        var response = mockMvc.perform(get(ENDPOINT).header("X-Forwarded-For", "192.0.2.5"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RATE_LIMIT_EXCEEDED"))
+                .andReturn().getResponse();
+        assertThat(Long.parseLong(response.getHeader("Retry-After"))).isBetween(1L, 60L);
+        assertThat(redisTemplate.getExpire("aviation:rate:127.0.0.1")).isBetween(1L, 60L);
+
+        mockMvc.perform(get(ENDPOINT).with(request -> {
+            request.setRemoteAddr("192.0.2.1");
+            return request;
+        })).andExpect(status().isOk());
+        redisTemplate.expire("aviation:rate:127.0.0.1", Duration.ZERO);
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
+        assertRequests(1);
+    }
+
+    @Test
+    void allowsLookupsWhenRedisCannotUpdateTheRateCounter() throws Exception {
+        redisTemplate.opsForValue().set("aviation:rate:127.0.0.1", "invalid counter");
+        upstream.enqueue(airportResponse());
+
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isOk());
+        assertRequests(1);
+    }
+
+    @Test
+    void opensCircuitOnSlowSuccessesAndSkipsUpstream() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            circuitBreaker.onSuccess(2, TimeUnit.SECONDS);
+        }
+        circuitBreaker.onSuccess(2001, TimeUnit.MILLISECONDS);
+        circuitBreaker.onSuccess(2001, TimeUnit.MILLISECONDS);
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        circuitBreaker.onSuccess(2001, TimeUnit.MILLISECONDS);
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+
+        mockMvc.perform(get(ENDPOINT)).andExpect(status().isServiceUnavailable());
+        assertRequests(0);
     }
 
     @Test

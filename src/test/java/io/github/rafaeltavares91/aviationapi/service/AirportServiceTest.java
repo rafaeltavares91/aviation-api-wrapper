@@ -2,6 +2,7 @@ package io.github.rafaeltavares91.aviationapi.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 
 import io.github.rafaeltavares91.aviationapi.config.properties.AirportCacheProperties;
@@ -15,11 +16,15 @@ import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportCache.CachedAirport;
 import io.github.rafaeltavares91.aviationapi.service.port.AirportProvider;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -36,12 +41,13 @@ class AirportServiceTest {
     private final AirportProvider provider;
     private final AirportCache cache;
     private final AirportService service;
+    private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
     AirportServiceTest(@Mock AirportProvider provider, @Mock AirportCache cache) {
         this.provider = provider;
         this.cache = cache;
         var properties = new AirportCacheProperties(Duration.ofHours(24), RETENTION);
-        service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC), properties);
+        service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC), properties, metrics);
     }
 
     @Test
@@ -58,6 +64,7 @@ class AirportServiceTest {
         assertThat(service.findByIcao("kmci")).isEqualTo(AIRPORT);
 
         verify(cache).save(ICAO, AIRPORT, NOW, RETENTION);
+        assertThat(metrics.get("airport.cache.lookups").tag("result", "miss").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -67,6 +74,7 @@ class AirportServiceTest {
         assertThat(service.findByIcao("KMCI")).isEqualTo(AIRPORT);
 
         verifyNoInteractions(provider);
+        assertThat(metrics.get("airport.cache.lookups").tag("result", "hit").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -86,6 +94,7 @@ class AirportServiceTest {
         when(provider.findByIcao(ICAO)).thenThrow(new AirportProviderException("timeout", true));
 
         assertThat(service.findByIcao("KMCI")).isEqualTo(AIRPORT);
+        assertThat(metrics.get("airport.cache.fallbacks").counter().count()).isEqualTo(1);
     }
 
     @Test
@@ -121,6 +130,43 @@ class AirportServiceTest {
         doThrow(new AirportCacheException("write failed", new RuntimeException()))
                 .when(cache).save(ICAO, AIRPORT, NOW, RETENTION);
 
+        assertThat(service.findByIcao("KMCI")).isEqualTo(AIRPORT);
+    }
+
+    @Test
+    void sharesOneRefreshForConcurrentRequestsToTheSameAirport() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(provider.findByIcao(ICAO)).thenAnswer(call -> {
+            started.countDown();
+            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            return Optional.of(AIRPORT);
+        });
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> service.findByIcao("KMCI"));
+            assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+            var second = executor.submit(() -> service.findByIcao("kmci"));
+            try {
+                await().atMost(Duration.ofSeconds(2))
+                        .until(() -> metrics.get("airport.lookups.shared").counter().count() == 1);
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get(2, TimeUnit.SECONDS)).isEqualTo(AIRPORT);
+            assertThat(second.get(2, TimeUnit.SECONDS)).isEqualTo(AIRPORT);
+        }
+        verify(provider).findByIcao(ICAO);
+        verify(cache).save(ICAO, AIRPORT, NOW, RETENTION);
+    }
+
+    @Test
+    void failedLookupDoesNotBlockTheNextAttempt() {
+        when(provider.findByIcao(ICAO))
+                .thenThrow(new AirportProviderException("timeout", true))
+                .thenReturn(Optional.of(AIRPORT));
+
+        assertThatThrownBy(() -> service.findByIcao("KMCI")).isInstanceOf(AirportUnavailableException.class);
         assertThat(service.findByIcao("KMCI")).isEqualTo(AIRPORT);
     }
 
