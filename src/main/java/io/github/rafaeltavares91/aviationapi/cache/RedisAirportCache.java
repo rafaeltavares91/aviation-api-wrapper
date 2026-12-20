@@ -48,10 +48,7 @@ public class RedisAirportCache implements AirportCache {
         String key = key(icao);
         try {
             String value = objectMapper.writeValueAsString(new CachedAirport(airport, fetchedAt));
-            redis.opsForValue().set(key, value);
-            if (!Boolean.TRUE.equals(redis.expire(key, retention))) {
-                throw new IllegalStateException("Redis did not set airport cache expiration");
-            }
+            redis.opsForValue().set(key, value, retention);
         } catch (JacksonException exception) {
             log.warn("Could not serialize cached airport {}", icao.value(), exception);
             throw new AirportCacheException("Could not save airport cache", exception);

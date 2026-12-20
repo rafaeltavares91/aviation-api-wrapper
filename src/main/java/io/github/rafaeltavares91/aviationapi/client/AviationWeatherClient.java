@@ -2,20 +2,16 @@ package io.github.rafaeltavares91.aviationapi.client;
 
 import io.github.rafaeltavares91.aviationapi.client.dto.AviationWeatherAirportResponse;
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
+import io.github.rafaeltavares91.aviationapi.exception.InvalidIcaoCodeException;
 import io.github.rafaeltavares91.aviationapi.service.domain.Airport;
 import io.github.rafaeltavares91.aviationapi.service.domain.IcaoCode;
-import java.util.List;
 import java.util.Optional;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 public final class AviationWeatherClient {
-    private static final ParameterizedTypeReference<List<AviationWeatherAirportResponse>> RESPONSE_TYPE =
-            new ParameterizedTypeReference<>() {};
-
     private final RestClient restClient;
 
     public AviationWeatherClient(RestClient restClient) {
@@ -24,15 +20,20 @@ public final class AviationWeatherClient {
 
     public Optional<Airport> fetchByIcao(IcaoCode icao) {
         try {
-            List<AviationWeatherAirportResponse> airports = restClient.get()
+            var airports = restClient.get()
                     .uri("/airport?ids={icao}&format=json", icao.value())
                     .retrieve()
-                    .body(RESPONSE_TYPE);
+                    .body(AviationWeatherAirportResponse[].class);
 
-            if (airports == null || airports.isEmpty()) {
+            if (airports == null || airports.length == 0) {
                 return Optional.empty();
             }
-            return Optional.of(toAirport(icao, airports.getFirst()));
+            if (airports[0] == null) {
+                throw new AirportProviderException("Aviation Weather returned a null airport", false);
+            }
+            return Optional.of(airports[0].toAirport(icao));
+        } catch (InvalidIcaoCodeException exception) {
+            throw new AirportProviderException("Aviation Weather returned invalid airport data", false, exception);
         } catch (RestClientResponseException exception) {
             int status = exception.getStatusCode().value();
             boolean retryable = exception.getStatusCode().is5xxServerError();
@@ -42,40 +43,5 @@ public final class AviationWeatherClient {
         } catch (RestClientException exception) {
             throw new AirportProviderException("Aviation Weather returned an unreadable response", false, exception);
         }
-    }
-
-    private Airport toAirport(IcaoCode requestedIcao, AviationWeatherAirportResponse result) {
-        try {
-            String responseIcaoValue = string(result.icaoId());
-            IcaoCode responseIcao = IcaoCode.of(
-                    responseIcaoValue == null ? requestedIcao.value() : responseIcaoValue);
-            return new Airport(
-                    responseIcao,
-                    string(result.iataId()),
-                    string(result.name()),
-                    string(result.state()),
-                    string(result.country()),
-                    decimal(result.lat()),
-                    decimal(result.lon()),
-                    integer(result.elev()));
-        } catch (RuntimeException exception) {
-            throw new AirportProviderException("Aviation Weather returned invalid airport data", false, exception);
-        }
-    }
-
-    private String string(String value) {
-        if (value == null) {
-            return null;
-        }
-        String text = value.trim();
-        return text.isEmpty() ? null : text;
-    }
-
-    private Double decimal(Number value) {
-        return value == null ? null : value.doubleValue();
-    }
-
-    private Integer integer(Number value) {
-        return value == null ? null : value.intValue();
     }
 }

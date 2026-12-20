@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+import io.github.rafaeltavares91.aviationapi.config.properties.AirportCacheProperties;
 import io.github.rafaeltavares91.aviationapi.exception.AirportCacheException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportNotFoundException;
 import io.github.rafaeltavares91.aviationapi.exception.AirportProviderException;
@@ -39,7 +40,8 @@ class AirportServiceTest {
     AirportServiceTest(@Mock AirportProvider provider, @Mock AirportCache cache) {
         this.provider = provider;
         this.cache = cache;
-        service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC));
+        var properties = new AirportCacheProperties(Duration.ofHours(24), RETENTION);
+        service = new AirportService(provider, cache, Clock.fixed(NOW, ZoneOffset.UTC), properties);
     }
 
     @Test

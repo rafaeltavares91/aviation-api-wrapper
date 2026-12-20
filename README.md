@@ -25,6 +25,17 @@ The default endpoint is `http://localhost:8080/api/v1/airports/KMCI`. Redis defa
 
 Stop Redis with `docker compose down`.
 
+### Cache and HTTP settings
+
+| Property | Environment variable | Default |
+| --- | --- | --- |
+| `aviation.cache.fresh-for` | `AVIATION_CACHE_FRESH_FOR` | `24h` |
+| `aviation.cache.retain-for` | `AVIATION_CACHE_RETAIN_FOR` | `7d` |
+| `aviation.api.connect-timeout` | `AVIATION_API_CONNECT_TIMEOUT` | `2s` |
+| `aviation.api.read-timeout` | `AVIATION_API_READ_TIMEOUT` | `3s` |
+
+Retention includes the fresh period. The application rejects negative freshness, retention shorter than freshness, and retention or HTTP timeouts below 1 ms.
+
 ## API
 
 `GET /api/v1/airports/{icao}` returns airport metadata:
@@ -46,7 +57,7 @@ ICAO values are four letters and are normalized to uppercase. Invalid codes retu
 
 ## Architecture and resilience
 
-Packages are organized by responsibility: `airport` contains airport data, validation, exceptions, and `AirportService`; `provider` and `cache` contain the service-facing interfaces and their replaceable Aviation Weather and Redis implementations; `web` contains the HTTP API. `AirportService` depends only on `AirportLookup`, `AirportProvider`, and `AirportCache` interfaces, with Spring wiring split across the client, cache, and resilience configurations. The service itself uses plain Java and has no Spring or infrastructure dependencies.
+The `web` package exposes the HTTP API. `AirportService` coordinates lookups through the `AirportProvider` and `AirportCache` interfaces in `service.port`. The `client` package handles Aviation Weather requests and resilience, and `cache` implements Redis storage. Spring binds HTTP and cache settings to separate records in `config.properties`.
 
 The service caches airport responses for 24 hours as fresh data and retains them for up to 7 days for fallback. When provider calls fail or the circuit is open, a retained entry is returned; without one, the API returns `503`. The upstream adapter uses a 2-second connection timeout, 3-second read timeout, and a custom User-Agent. Resilience4j retries a transient timeout, connection, or 5xx failure once; it does not retry a 429. The circuit opens after at least 5 calls in a 10-call window with a 50% failure rate, waits 30 seconds, then allows 3 half-open probes.
 

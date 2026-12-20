@@ -13,6 +13,11 @@ aviation:
   api:
     base-url: ${AVIATION_API_BASE_URL:https://aviationweather.gov/api/data}
     user-agent: ${AVIATION_API_USER_AGENT:aviation-api-wrapper/1.0}
+    connect-timeout: ${AVIATION_API_CONNECT_TIMEOUT:2s}
+    read-timeout: ${AVIATION_API_READ_TIMEOUT:3s}
+  cache:
+    fresh-for: ${AVIATION_CACHE_FRESH_FOR:24h}
+    retain-for: ${AVIATION_CACHE_RETAIN_FOR:7d}
 
 management:
   endpoints:

@@ -11,5 +11,9 @@ public interface AirportCache {
 
     void save(IcaoCode icao, Airport airport, Instant fetchedAt, Duration retention);
 
-    record CachedAirport(Airport airport, Instant fetchedAt) {}
+    record CachedAirport(Airport airport, Instant fetchedAt) {
+        public boolean isWithin(Instant now, Duration maxAge) {
+            return !fetchedAt.isBefore(now.minus(maxAge));
+        }
+    }
 }
