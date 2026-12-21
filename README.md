@@ -23,11 +23,14 @@ docker compose up -d redis
 ./gradlew bootRun
 ```
 
-In another terminal, run the lookup twice, then check the [cache hit count](http://localhost:8080/actuator/metrics/airport.cache.lookups?tag=result:hit).
+### Local endpoints
 
-```bash
-curl -i http://localhost:8080/api/v1/airports/kmci
-```
+| Request | Metrics |
+| --- | --- |
+| [GET /api/v1/airports/KMCI](http://localhost:8080/api/v1/airports/KMCI) | [Cache hits](http://localhost:8080/actuator/metrics/airport.cache.lookups?tag=result:hit) · [Cache misses](http://localhost:8080/actuator/metrics/airport.cache.lookups?tag=result:miss) |
+| [GET /api/v1/airports/QQQQ](http://localhost:8080/api/v1/airports/QQQQ) | [Negative hits](http://localhost:8080/actuator/metrics/airport.cache.lookups?tag=result:negative) · [Negative writes](http://localhost:8080/actuator/metrics/airport.cache.negative.writes) |
+
+[Health](http://localhost:8080/actuator/health) · [Outbound permits](http://localhost:8080/actuator/metrics/airport.outbound.permits?tag=result:allowed) · [All metrics](http://localhost:8080/actuator/metrics)
 
 Stop the application with Ctrl+C and Redis with `docker compose down`.
 
@@ -114,4 +117,6 @@ Actuator exposes `/actuator/health` and per-instance counters under `/actuator/m
 
 ## AI assistance
 
-AI helped draft the architecture, code, tests and documentation. Generated code was reviewed and adapted.
+I designed the architecture with resilience, scalability, extensibility, and observability in mind. This includes circuit breakers, fallback strategies, shared caching, replaceable providers, and metrics using Micrometer.
+
+I used AI tools to support the implementation, while making the architectural and design decisions myself.
